@@ -1,5 +1,6 @@
 flask>=3.0
 flask-cors>=4.0
+gunicorn>=22.0
 opencv-python-headless>=4.8
 easyocr>=1.7
 scikit-learn>=1.3

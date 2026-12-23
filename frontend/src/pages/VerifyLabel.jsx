@@ -33,10 +33,15 @@ export default function VerifyLabel() {
       setActiveTab('boxes')
     } catch (err) {
       console.error('Compliance verification failed:', err)
+      const status = err.response?.status
       const errorMsg = err.response?.data?.error
-        || (err.code === 'ERR_NETWORK' || !err.response
-            ? 'Cannot connect to backend API on http://localhost:5000. Please make sure the Flask backend is running (run start.bat).'
-            : (err.message || 'Verification pipeline error. Please try again.'))
+        || (status === 404 || status === 405
+            ? 'Backend API is not connected. Deploy the Flask backend and set VITE_API_URL in your Vercel project settings, then redeploy.'
+            : err.code === 'ERR_NETWORK' || !err.response
+                ? (import.meta.env.VITE_API_URL
+                    ? 'Cannot connect to the configured backend API. Please check that the server is running and CORS is allowed.'
+                    : 'Cannot connect to backend API on http://localhost:5000. Please make sure the Flask backend is running (run start.bat).')
+                : (err.message || 'Verification pipeline error. Please try again.'))
       alert(errorMsg)
     } finally {
       setLoading(false)
