@@ -55,8 +55,18 @@ export default function ImageUpload({ onImageSelected, disabled }) {
     setLoadingSample(true)
     try {
       const resp = await fetch(getSampleImageUrl())
+      if (!resp.ok) {
+        const errText = resp.status === 404 || resp.status === 405
+          ? 'Backend API is not connected. Deploy the Flask backend and set VITE_API_URL in your Vercel project settings, then redeploy.'
+          : `Failed to load sample image (HTTP ${resp.status}).`
+        throw new Error(errText)
+      }
+      const contentType = resp.headers.get('content-type') || ''
+      if (!contentType.startsWith('image/')) {
+        throw new Error('Backend API did not return an image. Check VITE_API_URL in your Vercel project settings.')
+      }
       const blob = await resp.blob()
-      const sampleFile = new File([blob], 'potato_chips_goodbite.png', { type: 'image/png' })
+      const sampleFile = new File([blob], 'potato_chips_goodbite.png', { type: contentType || 'image/png' })
       setFileName('potato_chips_goodbite.png')
       setFileSize((sampleFile.size / (1024 * 1024)).toFixed(2) + ' MB')
       const url = URL.createObjectURL(sampleFile)
@@ -64,6 +74,7 @@ export default function ImageUpload({ onImageSelected, disabled }) {
       onImageSelected(sampleFile)
     } catch (err) {
       console.error('Failed to load sample label:', err)
+      alert(err.message || 'Failed to load sample label.')
     } finally {
       setLoadingSample(false)
     }

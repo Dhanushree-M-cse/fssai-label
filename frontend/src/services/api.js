@@ -10,6 +10,43 @@ const api = axios.create({
   timeout: 180000, // 3 min timeout for OCR processing
 })
 
+export const getApiErrorMessage = (err, fallback = 'Verification pipeline error. Please try again.') => {
+  const status = err.response?.status
+  const apiError = err.response?.data?.error
+
+  if (typeof apiError === 'string' && apiError.trim()) {
+    return apiError.trim()
+  }
+
+  if (status === 404 || status === 405) {
+    return 'Backend API is not connected. Deploy the Flask backend and set VITE_API_URL in your Vercel project settings, then redeploy.'
+  }
+
+  if (apiError && typeof apiError === 'object') {
+    if (typeof apiError.message === 'string' && apiError.message.trim()) {
+      return apiError.message.trim()
+    }
+    try {
+      return JSON.stringify(apiError)
+    } catch {
+      return fallback
+    }
+  }
+
+  if (err.code === 'ERR_NETWORK' || !err.response) {
+    return rawApiUrl
+      ? 'Cannot connect to the configured backend API. Please check that the server is running and CORS is allowed.'
+      : 'Cannot connect to backend API on http://localhost:5000. Please make sure the Flask backend is running (run start.bat).'
+  }
+
+  const dataMessage = err.response?.data?.message
+  if (typeof dataMessage === 'string' && dataMessage.trim()) {
+    return dataMessage.trim()
+  }
+
+  return err.message || fallback
+}
+
 export const verifyLabel = (formData, onProgress) =>
   api.post('/verify', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },

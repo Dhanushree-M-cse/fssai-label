@@ -6,7 +6,7 @@ import {
 import ImageUpload from '../components/ImageUpload'
 import ComplianceVisuals from '../components/ComplianceVisuals'
 import ComplianceAccordion from '../components/ComplianceAccordion'
-import { verifyLabel, reEvaluateCompliance, getReportUrl } from '../services/api'
+import { verifyLabel, reEvaluateCompliance, getReportUrl, getApiErrorMessage } from '../services/api'
 
 export default function VerifyLabel() {
   const [selectedFile, setSelectedFile] = useState(null)
@@ -33,16 +33,7 @@ export default function VerifyLabel() {
       setActiveTab('boxes')
     } catch (err) {
       console.error('Compliance verification failed:', err)
-      const status = err.response?.status
-      const errorMsg = err.response?.data?.error
-        || (status === 404 || status === 405
-            ? 'Backend API is not connected. Deploy the Flask backend and set VITE_API_URL in your Vercel project settings, then redeploy.'
-            : err.code === 'ERR_NETWORK' || !err.response
-                ? (import.meta.env.VITE_API_URL
-                    ? 'Cannot connect to the configured backend API. Please check that the server is running and CORS is allowed.'
-                    : 'Cannot connect to backend API on http://localhost:5000. Please make sure the Flask backend is running (run start.bat).')
-                : (err.message || 'Verification pipeline error. Please try again.'))
-      alert(errorMsg)
+      alert(getApiErrorMessage(err, 'Verification pipeline error. Please try again.'))
     } finally {
       setLoading(false)
     }
@@ -72,7 +63,7 @@ export default function VerifyLabel() {
       }))
     } catch (err) {
       console.error('Re-evaluation error:', err)
-      alert('Error during re-evaluation: ' + (err.response?.data?.error || err.message))
+      alert('Error during re-evaluation: ' + getApiErrorMessage(err, 'Please try again.'))
     } finally {
       setReEvaluating(false)
     }
