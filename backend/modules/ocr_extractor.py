@@ -22,13 +22,17 @@ def _get_reader():
         logger.info("Initialising EasyOCR reader with local storage: %s", MODEL_DIR)
         os.makedirs(MODEL_DIR, exist_ok=True)
         os.makedirs(USER_NETWORK_DIR, exist_ok=True)
+        has_local_models = (
+            os.path.exists(os.path.join(MODEL_DIR, "craft_mlt_25k.pth"))
+            and os.path.exists(os.path.join(MODEL_DIR, "english_g2.pth"))
+        )
         # Use local model and network directories to ensure portability and sandbox compatibility
         _reader = easyocr.Reader(
             ["en"],
             gpu=False,
             model_storage_directory=MODEL_DIR,
             user_network_directory=USER_NETWORK_DIR,
-            download_enabled=False,
+            download_enabled=not has_local_models,
             verbose=False
         )
         logger.info("EasyOCR reader ready.")
