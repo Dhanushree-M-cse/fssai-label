@@ -5,6 +5,12 @@ const API_BASE_URL = rawApiUrl
   ? (rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`)
   : '/api'
 
+// In production (e.g. Vercel) without VITE_API_URL configured, run OCR & compliance
+// screening directly in the browser using Tesseract.js — zero external backend required.
+export const isBrowserOnlyMode = () => !rawApiUrl && !import.meta.env.DEV
+
+export const hasConfiguredApiUrl = () => Boolean(rawApiUrl)
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 180000, // 3 min timeout for OCR processing
@@ -19,7 +25,7 @@ export const getApiErrorMessage = (err, fallback = 'Verification pipeline error.
   }
 
   if (status === 404 || status === 405) {
-    return 'Backend API is not connected. Deploy the Flask backend and set VITE_API_URL in your Vercel project settings, then redeploy.'
+    return 'Backend API is not connected. Running in browser mode instead.'
   }
 
   if (apiError && typeof apiError === 'object') {
@@ -60,6 +66,8 @@ export const getHistory = () => api.get('/history')
 export const getHistoryItem = (id) => api.get(`/history/${id}`)
 export const deleteHistoryItem = (id) => api.delete(`/history/${id}`)
 export const getReportUrl = (id) => `${API_BASE_URL}/report/${id}`
-export const getSampleImageUrl = () => `${API_BASE_URL}/sample-image`
+export const getSampleImageUrl = () =>
+  isBrowserOnlyMode() ? '/sample/potato_chips_goodbite.png' : `${API_BASE_URL}/sample-image`
+export const getStaticSampleImageUrl = () => '/sample/potato_chips_goodbite.png'
 
 export default api

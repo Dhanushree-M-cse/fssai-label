@@ -4,7 +4,19 @@ import {
   X, AlertTriangle, FileText, ArrowRight
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { getHistory, deleteHistoryItem, getHistoryItem, getReportUrl } from '../services/api'
+import {
+  getHistory,
+  deleteHistoryItem,
+  getHistoryItem,
+  getReportUrl,
+  isBrowserOnlyMode,
+} from '../services/api'
+import {
+  getLocalHistory,
+  getLocalHistoryItem,
+  deleteLocalHistoryItem,
+  downloadAuditPdf,
+} from '../services/browserVerifier'
 import ComplianceAccordion from '../components/ComplianceAccordion'
 import ComplianceVisuals from '../components/ComplianceVisuals'
 
@@ -14,14 +26,24 @@ export default function History() {
   const [selectedId, setSelectedId] = useState(null)
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const [usingLocal, setUsingLocal] = useState(isBrowserOnlyMode())
 
   const loadRecords = async () => {
     setLoading(true)
+    if (isBrowserOnlyMode()) {
+      setUsingLocal(true)
+      setRecords(getLocalHistory())
+      setLoading(false)
+      return
+    }
     try {
       const { data } = await getHistory()
+      setUsingLocal(false)
       setRecords(data)
     } catch (err) {
-      console.error('Error fetching history:', err)
+      console.warn('Backend history unavailable, showing browser history:', err)
+      setUsingLocal(true)
+      setRecords(getLocalHistory())
     } finally {
       setLoading(false)
     }
@@ -35,7 +57,11 @@ export default function History() {
     e.stopPropagation()
     if (!window.confirm(`Are you sure you want to delete Audit #${id}?`)) return
     try {
-      await deleteHistoryItem(id)
+      if (usingLocal) {
+        deleteLocalHistoryItem(id)
+      } else {
+        await deleteHistoryItem(id)
+      }
       if (selectedId === id) {
         setSelectedId(null)
         setDetail(null)
@@ -55,13 +81,27 @@ export default function History() {
     setSelectedId(id)
     setDetailLoading(true)
     try {
-      const { data } = await getHistoryItem(id)
-      setDetail(data)
+      if (usingLocal) {
+        setDetail(getLocalHistoryItem(id))
+      } else {
+        const { data } = await getHistoryItem(id)
+        setDetail(data)
+      }
     } catch (err) {
       console.error('Failed to load audit detail:', err)
     } finally {
       setDetailLoading(false)
     }
+  }
+
+  const handleDownloadReport = (rec, e) => {
+    if (e) e.stopPropagation()
+    if (usingLocal || rec?.source === 'browser') {
+      const item = rec?.compliance_data ? rec : getLocalHistoryItem(rec.id)
+      if (item) downloadAuditPdf(item)
+      return
+    }
+    window.open(getReportUrl(rec.id), '_blank', 'noopener,noreferrer')
   }
 
   return (
@@ -74,7 +114,9 @@ export default function History() {
             FSSAI Label Audit History
           </h1>
           <p className="text-gray-500 text-xs mt-0.5">
-            Previous automated compliance audits stored securely in SQLite database.
+            {usingLocal
+              ? 'Previous automated compliance audits stored in this browser.'
+              : 'Previous automated compliance audits stored securely in SQLite database.'}
           </p>
         </div>
 
@@ -182,15 +224,14 @@ export default function History() {
                             >
                               <Eye size={15} />
                             </button>
-                            <a
-                              href={getReportUrl(rec.id)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-red-600 hover:text-red-800 p-1"
+                            <button
+                              type="button"
+                              onClick={(e) => handleDownloadReport(rec, e)}
+                              className="text-red-600 hover:text-red-800 p-1 cursor-pointer"
                               title="Download PDF Report"
                             >
                               <Download size={15} />
-                            </a>
+                            </button>
                             <button
                               onClick={(e) => handleDelete(rec.id, e)}
                               className="text-gray-400 hover:text-red-600 p-1"
@@ -221,15 +262,14 @@ export default function History() {
                                       Screened on {detail.created_at} • Evidence Coverage: {detail.compliance_pct}%
                                     </p>
                                   </div>
-                                  <a
-                                    href={getReportUrl(detail.id)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5"
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDownloadReport(detail, e)}
+                                    className="bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                                   >
                                     <Download size={13} />
                                     <span>Download PDF Report</span>
-                                  </a>
+                                  </button>
                                 </div>
 
                                 {/* Donut & Radar Visualizations */}

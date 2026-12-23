@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { UploadCloud, X, Image as ImageIcon, Sparkles, Camera } from 'lucide-react'
-import { getSampleImageUrl } from '../services/api'
+import { getSampleImageUrl, getStaticSampleImageUrl } from '../services/api'
 import CameraCaptureModal from './CameraCaptureModal'
 
 export default function ImageUpload({ onImageSelected, disabled }) {
@@ -54,16 +54,14 @@ export default function ImageUpload({ onImageSelected, disabled }) {
     e.stopPropagation()
     setLoadingSample(true)
     try {
-      const resp = await fetch(getSampleImageUrl())
-      if (!resp.ok) {
-        const errText = resp.status === 404 || resp.status === 405
-          ? 'Backend API is not connected. Deploy the Flask backend and set VITE_API_URL in your Vercel project settings, then redeploy.'
-          : `Failed to load sample image (HTTP ${resp.status}).`
-        throw new Error(errText)
+      let resp = await fetch(getSampleImageUrl())
+      let contentType = resp.headers.get('content-type') || ''
+      if (!resp.ok || !contentType.startsWith('image/')) {
+        resp = await fetch(getStaticSampleImageUrl())
+        contentType = resp.headers.get('content-type') || ''
       }
-      const contentType = resp.headers.get('content-type') || ''
-      if (!contentType.startsWith('image/')) {
-        throw new Error('Backend API did not return an image. Check VITE_API_URL in your Vercel project settings.')
+      if (!resp.ok || !contentType.startsWith('image/')) {
+        throw new Error('Failed to load sample image.')
       }
       const blob = await resp.blob()
       const sampleFile = new File([blob], 'potato_chips_goodbite.png', { type: contentType || 'image/png' })

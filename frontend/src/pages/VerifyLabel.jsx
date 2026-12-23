@@ -6,11 +6,24 @@ import {
 import ImageUpload from '../components/ImageUpload'
 import ComplianceVisuals from '../components/ComplianceVisuals'
 import ComplianceAccordion from '../components/ComplianceAccordion'
-import { verifyLabel, reEvaluateCompliance, getReportUrl, getApiErrorMessage } from '../services/api'
+import {
+  verifyLabel,
+  reEvaluateCompliance,
+  getReportUrl,
+  getApiErrorMessage,
+  isBrowserOnlyMode,
+} from '../services/api'
+import {
+  verifyLabelInBrowser,
+  reEvaluateInBrowser,
+  downloadAuditPdf,
+} from '../services/browserVerifier'
 
 export default function VerifyLabel() {
   const [selectedFile, setSelectedFile] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [ocrStatus, setOcrStatus] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
   const [reEvaluating, setReEvaluating] = useState(false)
   const [result, setResult] = useState(null)
   const [activeTab, setActiveTab] = useState('boxes') // 'boxes' | 'enhanced'
@@ -21,21 +34,52 @@ export default function VerifyLabel() {
   const handleVerify = async () => {
     if (!selectedFile) return
     setLoading(true)
-    const formData = new FormData()
-    formData.append('image', selectedFile)
+    setErrorMsg('')
+    setOcrStatus('Starting OCR & FSSAI compliance analysis...')
 
-    try {
-      const res = await verifyLabel(formData)
-      const data = res.data
+    const runBrowserFallback = async () => {
+      const data = await verifyLabelInBrowser(selectedFile, setOcrStatus)
       setResult(data)
       setEditableOcrText(data.ocr_text || '')
       setOriginalOcrText(data.ocr_text || '')
       setActiveTab('boxes')
+    }
+
+    try {
+      if (isBrowserOnlyMode()) {
+        await runBrowserFallback()
+        return
+      }
+
+      const formData = new FormData()
+      formData.append('image', selectedFile)
+      try {
+        const res = await verifyLabel(formData)
+        const data = res.data
+        setResult(data)
+        setEditableOcrText(data.ocr_text || '')
+        setOriginalOcrText(data.ocr_text || '')
+        setActiveTab('boxes')
+      } catch (apiErr) {
+        const status = apiErr.response?.status
+        const canFallback =
+          status === 404 ||
+          status === 405 ||
+          apiErr.code === 'ERR_NETWORK' ||
+          !apiErr.response
+        if (canFallback) {
+          console.warn('Backend API unavailable, falling back to in-browser Tesseract.js OCR:', apiErr)
+          await runBrowserFallback()
+        } else {
+          throw apiErr
+        }
+      }
     } catch (err) {
       console.error('Compliance verification failed:', err)
-      alert(getApiErrorMessage(err, 'Verification pipeline error. Please try again.'))
+      setErrorMsg(getApiErrorMessage(err, 'Verification pipeline error. Please try again.'))
     } finally {
       setLoading(false)
+      setOcrStatus('')
     }
   }
 
@@ -46,12 +90,18 @@ export default function VerifyLabel() {
   const handleReEvaluate = async () => {
     if (!editableOcrText.trim()) return
     setReEvaluating(true)
+    setErrorMsg('')
     try {
-      const res = await reEvaluateCompliance({
-        ocr_text: editableOcrText,
-        audit_id: result?.audit_id || 88,
-      })
-      const updated = res.data
+      let updated
+      if (result?.source === 'browser' || isBrowserOnlyMode()) {
+        updated = reEvaluateInBrowser(editableOcrText, result?.audit_id || 1)
+      } else {
+        const res = await reEvaluateCompliance({
+          ocr_text: editableOcrText,
+          audit_id: result?.audit_id || 88,
+        })
+        updated = res.data
+      }
       setResult(prev => ({
         ...prev,
         product_name: updated.product_name,
@@ -60,10 +110,11 @@ export default function VerifyLabel() {
         donut_data: updated.donut_data,
         summary: updated.summary,
         classified_data: updated.classified_data,
+        ocr_text: editableOcrText,
       }))
     } catch (err) {
       console.error('Re-evaluation error:', err)
-      alert('Error during re-evaluation: ' + getApiErrorMessage(err, 'Please try again.'))
+      setErrorMsg('Error during re-evaluation: ' + getApiErrorMessage(err, 'Please try again.'))
     } finally {
       setReEvaluating(false)
     }
@@ -74,6 +125,7 @@ export default function VerifyLabel() {
     setSelectedFile(null)
     setEditableOcrText('')
     setOriginalOcrText('')
+    setErrorMsg('')
   }
 
   const handlePrint = () => {
@@ -122,7 +174,14 @@ export default function VerifyLabel() {
           {loading && (
             <div className="mt-4 flex items-center gap-2 text-xs text-emerald-800 font-medium animate-pulse">
               <RefreshCw size={14} className="animate-spin" />
-              <span>Analyzing image with OpenCV & EasyOCR, verifying 14 FSSAI rules...</span>
+              <span>{ocrStatus || 'Analyzing image & verifying 14 FSSAI rules...'}</span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="mt-4 max-w-xl w-full bg-red-50 border border-red-200 text-red-700 text-xs md:text-sm rounded-lg px-4 py-3 flex items-start gap-2.5">
+              <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-600" />
+              <span>{errorMsg}</span>
             </div>
           )}
         </div>
@@ -201,16 +260,28 @@ export default function VerifyLabel() {
 
             {/* Action Buttons Row matching Screenshot 2 */}
             <div className="flex items-center gap-2 flex-wrap">
-              <a
-                href={getReportUrl(result.audit_id || 88)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="border border-red-300 text-red-600 bg-white hover:bg-red-50 px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
-                title="Download PDF report"
-              >
-                <FileDown size={14} />
-                <span>Download PDF</span>
-              </a>
+              {result?.source === 'browser' ? (
+                <button
+                  type="button"
+                  onClick={() => downloadAuditPdf({ ...result, ocr_text: editableOcrText })}
+                  className="border border-red-300 text-red-600 bg-white hover:bg-red-50 px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                  title="Download PDF report"
+                >
+                  <FileDown size={14} />
+                  <span>Download PDF</span>
+                </button>
+              ) : (
+                <a
+                  href={getReportUrl(result.audit_id || 88)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="border border-red-300 text-red-600 bg-white hover:bg-red-50 px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
+                  title="Download PDF report"
+                >
+                  <FileDown size={14} />
+                  <span>Download PDF</span>
+                </a>
+              )}
 
               <button
                 type="button"
@@ -337,7 +408,7 @@ export default function VerifyLabel() {
                 type="button"
                 onClick={handleResetOriginalText}
                 className="border border-gray-300 text-slate-700 hover:bg-gray-50 rounded-md px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-                title="Reset to raw EasyOCR text"
+                title="Reset to raw OCR text"
               >
                 <RotateCcw size={13} />
                 <span>Reset Original</span>
@@ -353,6 +424,13 @@ export default function VerifyLabel() {
                 <span>{reEvaluating ? 'Evaluating...' : 'Re-evaluate Compliance'}</span>
               </button>
             </div>
+
+            {errorMsg && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg px-3 py-2 flex items-start gap-2">
+                <AlertCircle size={14} className="shrink-0 mt-0.5 text-red-600" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
           </div>
 
         </div>
