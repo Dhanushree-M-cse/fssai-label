@@ -187,9 +187,24 @@ function extractLinesFromPage(page) {
   }
 }
 
+function getCurrentLocalUserId() {
+  try {
+    const raw = localStorage.getItem('fssai_auth_user')
+    const user = raw ? JSON.parse(raw) : null
+    return user?.id ?? null
+  } catch {
+    return null
+  }
+}
+
+function getHistoryStorageKey() {
+  const uid = getCurrentLocalUserId()
+  return uid !== null ? `${HISTORY_STORAGE_KEY}_u${uid}` : HISTORY_STORAGE_KEY
+}
+
 function readHistoryRaw() {
   try {
-    const raw = localStorage.getItem(HISTORY_STORAGE_KEY)
+    const raw = localStorage.getItem(getHistoryStorageKey())
     const parsed = raw ? JSON.parse(raw) : []
     return Array.isArray(parsed) ? parsed : []
   } catch {
@@ -199,7 +214,7 @@ function readHistoryRaw() {
 
 function writeHistoryRaw(items) {
   try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_HISTORY_ITEMS)))
+    localStorage.setItem(getHistoryStorageKey(), JSON.stringify(items.slice(0, MAX_HISTORY_ITEMS)))
   } catch {
     // Ignore storage quota issues gracefully
   }

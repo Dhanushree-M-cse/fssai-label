@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react'
-import { NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { NavLink, useNavigate } from 'react-router-dom'
 import {
   ShieldCheck, Home, ScanLine, Clock, Info,
-  Camera, Moon, Sun
+  Camera, Moon, Sun, LogIn, UserPlus, LogOut, User
 } from 'lucide-react'
+import { toast } from 'react-toastify'
+import { useAuth } from '../context/AuthContext'
 
 export default function Navbar({ onNewScan }) {
   const navigate = useNavigate()
-  const location = useLocation()
+  const { user, isAuthenticated, logout } = useAuth()
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem('fssai_theme') === 'dark'
   })
@@ -31,6 +33,12 @@ export default function Navbar({ onNewScan }) {
       onNewScan()
     }
     navigate('/verify')
+  }
+
+  const handleLogout = async () => {
+    await logout()
+    toast.info('You have been logged out.')
+    navigate('/login')
   }
 
   return (
@@ -113,15 +121,54 @@ export default function Navbar({ onNewScan }) {
         </nav>
 
         {/* Right: Actions */}
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={handleNewScanClick}
-            className="border border-white/80 hover:bg-white/15 text-white rounded-md px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-            title="Start New Label Scan"
-          >
-            <Camera size={14} />
-            <span>New Scan</span>
-          </button>
+        <div className="flex items-center gap-2">
+          {isAuthenticated ? (
+            <>
+              <div
+                className="hidden sm:flex items-center gap-1.5 bg-white/15 border border-white/25 rounded-full px-2.5 py-1 text-xs font-medium text-white max-w-[160px]"
+                title={user?.email}
+              >
+                <User size={13} className="shrink-0 text-emerald-200" />
+                <span className="truncate">{user?.full_name || user?.email}</span>
+              </div>
+
+              <button
+                onClick={handleNewScanClick}
+                className="hidden sm:flex border border-white/80 hover:bg-white/15 text-white rounded-md px-3 py-1.5 text-xs font-semibold items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                title="Start New Label Scan"
+              >
+                <Camera size={14} />
+                <span>New Scan</span>
+              </button>
+
+              <button
+                onClick={handleLogout}
+                className="border border-white/50 hover:bg-red-600/80 hover:border-red-400 text-white rounded-md px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Logout"
+              >
+                <LogOut size={14} />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <NavLink
+                to="/login"
+                className="text-emerald-100 hover:text-white hover:bg-white/10 rounded-md px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <LogIn size={14} />
+                <span>Login</span>
+              </NavLink>
+
+              <NavLink
+                to="/register"
+                className="bg-white hover:bg-emerald-50 text-[#186438] rounded-md px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors"
+              >
+                <UserPlus size={14} />
+                <span>Register</span>
+              </NavLink>
+            </>
+          )}
 
           <button
             onClick={toggleDarkMode}
@@ -149,6 +196,11 @@ export default function Navbar({ onNewScan }) {
         <NavLink to="/regulations" className="flex items-center gap-1 text-emerald-100">
           <Info size={13} /> Guide
         </NavLink>
+        {!isAuthenticated && (
+          <NavLink to="/login" className="flex items-center gap-1 text-emerald-200 font-semibold">
+            <LogIn size={13} /> Login
+          </NavLink>
+        )}
       </div>
     </header>
   )

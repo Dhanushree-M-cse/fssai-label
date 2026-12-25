@@ -2,6 +2,7 @@
 app.py — Main Flask application for FSSAI Verifier: AI-Based Food Label Compliance.
 """
 import os
+import re
 import sys
 import uuid
 import logging
@@ -15,7 +16,12 @@ sys.path.insert(0, os.path.dirname(__file__))
 import config
 from modules.db_manager import (
     init_db, save_verification, get_all_verifications,
-    get_verification_by_id, delete_verification
+    get_verification_by_id, delete_verification,
+    create_user, get_user_by_email,
+)
+from modules.auth_utils import (
+    hash_password, verify_password, create_token,
+    get_current_user, require_auth,
 )
 from modules.preprocessor import preprocess, draw_bounding_boxes
 from modules.ocr_extractor import extract_text
@@ -31,7 +37,11 @@ logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = config.MAX_CONTENT_LENGTH
-CORS(app, resources={r"/api/*": {"origins": "*"}})
+CORS(
+    app,
+    resources={r"/api/*": {"origins": "*"}},
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 init_db()
 get_pipeline()  # Train / load model on startup
@@ -58,6 +68,71 @@ def health():
     })
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Authentication Routes (Register, Login, Me, Logout)
+# ─────────────────────────────────────────────────────────────────────────────
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def auth_register():
+    data = request.get_json(silent=True) or {}
+    full_name = str(data.get("full_name") or data.get("name") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
+
+    if len(full_name) < 2:
+        return jsonify({"error": "Full name must be at least 2 characters long."}), 400
+    if not EMAIL_REGEX.match(email):
+        return jsonify({"error": "Please enter a valid email address."}), 400
+    if len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters long."}), 400
+
+    pw_hash = hash_password(password)
+    user = create_user(full_name=full_name, email=email, password_hash=pw_hash)
+    if user is None:
+        return jsonify({"error": "An account with this email already exists."}), 409
+
+    token = create_token(user["id"], user["email"])
+    return jsonify({"token": token, "user": user}), 201
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("email") or "").strip().lower()
+    password = str(data.get("password") or "")
+
+    if not email or not password:
+        return jsonify({"error": "Email and password are required."}), 400
+
+    record = get_user_by_email(email, include_password=True)
+    if not record or not verify_password(record["password_hash"], password):
+        return jsonify({"error": "Invalid email or password."}), 401
+
+    user = {
+        "id": record["id"],
+        "full_name": record["full_name"],
+        "email": record["email"],
+        "created_at": record["created_at"],
+    }
+    token = create_token(user["id"], user["email"])
+    return jsonify({"token": token, "user": user}), 200
+
+
+@app.route("/api/auth/me", methods=["GET"])
+@require_auth
+def auth_me():
+    user = get_current_user()
+    return jsonify({"user": user}), 200
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    return jsonify({"message": "Logged out successfully."}), 200
+
+
 @app.route("/api/sample-image", methods=["GET"])
 def sample_image():
     """Return the sample Potato Chips label image file."""
@@ -68,6 +143,7 @@ def sample_image():
 
 
 @app.route("/api/verify", methods=["POST"])
+@require_auth
 def verify():
     """
     Full pipeline: upload -> OpenCV preprocessing -> EasyOCR extraction ->
@@ -136,6 +212,7 @@ def verify():
         report_filename = f"fssai_audit_{uid}.pdf"
         report_path = os.path.join(config.REPORT_FOLDER, report_filename)
 
+        current_user = get_current_user()
         record_id = save_verification(
             product_name=product_name,
             image_path=image_path,
@@ -151,6 +228,7 @@ def verify():
             },
             compliance_pct=evidence_coverage,
             status=final_status,
+            user_id=current_user["id"] if current_user else None,
         )
 
         # 8. Generate PDF report
@@ -192,6 +270,7 @@ def verify():
 
 
 @app.route("/api/re-evaluate", methods=["POST"])
+@require_auth
 def re_evaluate():
     """
     Re-evaluate compliance when the user modifies the extracted OCR text
@@ -230,30 +309,38 @@ def re_evaluate():
 
 
 @app.route("/api/history", methods=["GET"])
+@require_auth
 def history():
-    records = get_all_verifications()
+    current_user = get_current_user()
+    records = get_all_verifications(user_id=current_user["id"])
     return jsonify(records)
 
 
 @app.route("/api/history/<int:vid>", methods=["GET"])
+@require_auth
 def history_item(vid):
-    record = get_verification_by_id(vid)
+    current_user = get_current_user()
+    record = get_verification_by_id(vid, user_id=current_user["id"])
     if record is None:
         return jsonify({"error": "Audit record not found."}), 404
     return jsonify(record)
 
 
 @app.route("/api/history/<int:vid>", methods=["DELETE"])
+@require_auth
 def delete_item(vid):
-    success = delete_verification(vid)
+    current_user = get_current_user()
+    success = delete_verification(vid, user_id=current_user["id"])
     if not success:
         return jsonify({"error": "Audit record not found."}), 404
     return jsonify({"message": f"Audit #{vid} deleted successfully."})
 
 
 @app.route("/api/report/<int:vid>", methods=["GET"])
+@require_auth
 def download_pdf(vid):
-    record = get_verification_by_id(vid)
+    current_user = get_current_user()
+    record = get_verification_by_id(vid, user_id=current_user["id"])
     if not record:
         abort(404)
     rp = record.get("report_path", "")

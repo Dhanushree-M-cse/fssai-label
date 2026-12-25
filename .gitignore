@@ -18,6 +18,7 @@ dist/
 *.db
 *.sqlite
 *.sqlite3
+.secret_key
 
 # Editor
 .vscode/

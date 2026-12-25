@@ -5,6 +5,8 @@ const API_BASE_URL = rawApiUrl
   ? (rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`)
   : '/api'
 
+export const AUTH_TOKEN_KEY = 'fssai_auth_token'
+
 // In production (e.g. Vercel) without VITE_API_URL configured, run OCR & compliance
 // screening directly in the browser using Tesseract.js — zero external backend required.
 export const isBrowserOnlyMode = () => !rawApiUrl && !import.meta.env.DEV
@@ -16,7 +18,20 @@ const api = axios.create({
   timeout: 180000, // 3 min timeout for OCR processing
 })
 
-export const getApiErrorMessage = (err, fallback = 'Verification pipeline error. Please try again.') => {
+api.interceptors.request.use((config) => {
+  try {
+    const token = localStorage.getItem(AUTH_TOKEN_KEY)
+    if (token) {
+      config.headers = config.headers || {}
+      config.headers.Authorization = `Bearer ${token}`
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return config
+})
+
+export const getApiErrorMessage = (err, fallback = 'Request failed. Please try again.') => {
   const status = err.response?.status
   const apiError = err.response?.data?.error
 
@@ -53,6 +68,13 @@ export const getApiErrorMessage = (err, fallback = 'Verification pipeline error.
   return err.message || fallback
 }
 
+// Auth API
+export const registerApi = (payload) => api.post('/auth/register', payload)
+export const loginApi = (payload) => api.post('/auth/login', payload)
+export const meApi = () => api.get('/auth/me')
+export const logoutApi = () => api.post('/auth/logout')
+
+// Compliance API
 export const verifyLabel = (formData, onProgress) =>
   api.post('/verify', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -65,7 +87,17 @@ export const reEvaluateCompliance = (payload) =>
 export const getHistory = () => api.get('/history')
 export const getHistoryItem = (id) => api.get(`/history/${id}`)
 export const deleteHistoryItem = (id) => api.delete(`/history/${id}`)
-export const getReportUrl = (id) => `${API_BASE_URL}/report/${id}`
+export const getReportUrl = (id) => {
+  const token = (() => {
+    try {
+      return localStorage.getItem(AUTH_TOKEN_KEY) || ''
+    } catch {
+      return ''
+    }
+  })()
+  const qs = token ? `?token=${encodeURIComponent(token)}` : ''
+  return `${API_BASE_URL}/report/${id}${qs}`
+}
 export const getSampleImageUrl = () =>
   isBrowserOnlyMode() ? '/sample/potato_chips_goodbite.png' : `${API_BASE_URL}/sample-image`
 export const getStaticSampleImageUrl = () => '/sample/potato_chips_goodbite.png'
